@@ -33,3 +33,8 @@
 12) Move a car from your pit row to your start space, or move a car on the track twelve spaces forward
 13) [Pinch] Move a car from your pit row onto a space with another player's car, and send that car back to pit row!
 'em!
+
+### Windows Cross Compilation
+```bash
+cargo build --target x86_64-pc-windows-gnu --release
+```
