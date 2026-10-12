@@ -27,6 +27,13 @@ const ENTRANCES: [usize; 4] = [58, 13, 28, 43];
 const CORNERS: [usize; 4] = [0, 15, 30, 45];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Location {
+    Track(u8),
+    StartYard,
+    Finale(u8), // 0..4 = Finale lane, 4..8 = Endzone slots
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Board {
     tiles: [u8; 60],      // 8 = Empty, 0..3 = Player car
     start: [u8; 4],       // Remaining cars in start yard per player (0..4)
@@ -45,10 +52,21 @@ impl Default for Board {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MoveType {
-    Normal { from: u8, to: u8 },
-    Swap { my_pos: u8, opp_pos: u8 },
-    Split { first: (u8, u8), second: (u8, u8) },
-    Pinch { target_tile: u8 },
+    Normal {
+        from: Location,
+        to: Location,
+    },
+    Swap {
+        my_pos: u8,
+        opp_pos: u8,
+    },
+    Split {
+        first: (Location, Location),
+        second: (Location, Location),
+    },
+    Pinch {
+        target_tile: u8,
+    },
 }
 
 struct GameState {
@@ -86,25 +104,77 @@ impl GameState {
         self.generate_options();
     }
 
-    fn calculate_forward_target(&self, pos: u8, steps: u8) -> u8 {
-        let entrance = ENTRANCES[self.turn as usize] as u8;
-        if pos <= entrance && pos + steps >= entrance {
-            let step = (pos + steps - entrance) as usize;
-            if step >= 4 {
-                if let Some(open_spot) =
-                    (4..8).find(|&s| self.board.finale[self.turn as usize][s] == 0)
-                {
-                    return 200 + open_spot as u8;
+    fn calculate_target(&self, from: Location, steps: u8) -> Option<Location> {
+        let p_idx = self.turn as usize;
+        match from {
+            Location::StartYard => None,
+            Location::Finale(i) => {
+                let target_idx = i as usize + steps as usize;
+                if target_idx < 4 {
+                    if self.board.finale[p_idx][target_idx] == 0 {
+                        Some(Location::Finale(target_idx as u8))
+                    } else {
+                        None
+                    }
+                } else if target_idx == 4 {
+                    let open_spot = (4..8).find(|&s| self.board.finale[p_idx][s] == 0)?;
+                    Some(Location::Finale(open_spot as u8))
+                } else {
+                    None // Overshoot
                 }
-            } else if self.board.finale[self.turn as usize][step] == 0 {
-                return 200 + step as u8;
+            }
+            Location::Track(pos) => {
+                let entrance = ENTRANCES[p_idx] as u8;
+                let d = (entrance as i16 - pos as i16).rem_euclid(60) as u8;
+                if steps > d {
+                    let remaining = steps - d;
+                    if remaining <= 4 {
+                        let finale_idx = remaining - 1;
+                        if self.board.finale[p_idx][finale_idx as usize] == 0 {
+                            Some(Location::Finale(finale_idx))
+                        } else {
+                            None
+                        }
+                    } else if remaining == 5 {
+                        let open_spot = (4..8).find(|&s| self.board.finale[p_idx][s] == 0)?;
+                        Some(Location::Finale(open_spot as u8))
+                    } else {
+                        None // Overshoot
+                    }
+                } else {
+                    Some(Location::Track((pos + steps) % 60))
+                }
             }
         }
-        (pos + steps) % 60
     }
 
-    fn calculate_backward_target(&self, pos: u8, steps: u8) -> u8 {
-        ((pos as i16 - steps as i16).rem_euclid(60)) as u8
+    fn calculate_backward_target(&self, from: Location, steps: u8) -> Option<Location> {
+        let p_idx = self.turn as usize;
+        let entrance = ENTRANCES[p_idx] as u8;
+        match from {
+            Location::StartYard => None,
+            Location::Track(pos) => {
+                let dest = ((pos as i16 - steps as i16).rem_euclid(60)) as u8;
+                Some(Location::Track(dest))
+            }
+            Location::Finale(i) => {
+                if i >= 4 {
+                    return None;
+                }
+                if steps <= i {
+                    let target_idx = i - steps;
+                    if self.board.finale[p_idx][target_idx as usize] == 0 {
+                        Some(Location::Finale(target_idx))
+                    } else {
+                        None
+                    }
+                } else {
+                    let remaining = steps - i - 1;
+                    let dest = ((entrance as i16 - remaining as i16).rem_euclid(60)) as u8;
+                    Some(Location::Track(dest))
+                }
+            }
+        }
     }
 
     fn generate_options(&mut self) {
@@ -136,17 +206,17 @@ impl GameState {
             return;
         }
 
-        // 1 & 12: Enter from Pit Row
+        // 1 & 12: Enter from Start Yard
         if matches!(self.roll, 1 | 12)
             && self.board.start[p_idx] > 0
             && self.board.tiles[start_tile as usize] != player
         {
             self.options.push((
                 MoveType::Normal {
-                    from: 101,
-                    to: start_tile,
+                    from: Location::StartYard,
+                    to: Location::Track(start_tile),
                 },
-                format!("Enter Pit Row -> Start Tile {}", start_tile),
+                format!("Enter Start Yard -> Start Tile {}", start_tile),
             ));
         }
 
@@ -160,26 +230,18 @@ impl GameState {
             // Finale track moves
             for i in 0..4 {
                 if self.board.finale[p_idx][i] == 1 {
-                    let target = i as u8 + steps;
-                    if target >= 4 {
-                        if let Some(open_spot) = (4..8).find(|&s| self.board.finale[p_idx][s] == 0)
-                        {
-                            self.options.push((
-                                MoveType::Normal {
-                                    from: 200 + i as u8,
-                                    to: 200 + open_spot as u8,
-                                },
-                                format!("Finale {} -> Endzone Spot {}", i, open_spot - 4),
-                            ));
-                        }
-                    } else if self.board.finale[p_idx][target as usize] == 0 {
-                        self.options.push((
-                            MoveType::Normal {
-                                from: 200 + i as u8,
-                                to: 200 + target,
-                            },
-                            format!("Finale {} -> Finale {}", i, target),
-                        ));
+                    let from = Location::Finale(i as u8);
+                    if let Some(to) = self.calculate_target(from, steps) {
+                        let label = match to {
+                            Location::Finale(spot) if spot >= 4 => {
+                                format!("Finale {} -> Endzone Spot {}", i, spot - 4)
+                            }
+                            Location::Finale(spot) => {
+                                format!("Finale {} -> Finale {}", i, spot)
+                            }
+                            _ => unreachable!(),
+                        };
+                        self.options.push((MoveType::Normal { from, to }, label));
                     }
                 }
             }
@@ -187,18 +249,26 @@ impl GameState {
             // Track moves
             for i in 0..60 {
                 if self.board.tiles[i] == player {
-                    let pos = i as u8;
-                    let to = self.calculate_forward_target(pos, steps);
-                    if to >= 200 {
-                        self.options.push((
-                            MoveType::Normal { from: pos, to },
-                            format!("Tile {} -> Finale Entry", pos),
-                        ));
-                    } else if self.board.tiles[to as usize] != player {
-                        self.options.push((
-                            MoveType::Normal { from: pos, to },
-                            format!("Tile {} -> Tile {}", pos, to),
-                        ));
+                    let from = Location::Track(i as u8);
+                    if let Some(to) = self.calculate_target(from, steps) {
+                        let valid = match to {
+                            Location::Track(pos) => self.board.tiles[pos as usize] != player,
+                            Location::Finale(_) => true,
+                            Location::StartYard => false,
+                        };
+                        if valid {
+                            let label = match to {
+                                Location::Track(dest) => format!("Tile {} -> Tile {}", i, dest),
+                                Location::Finale(spot) if spot >= 4 => {
+                                    format!("Tile {} -> Finale Endzone", i)
+                                }
+                                Location::Finale(spot) => {
+                                    format!("Tile {} -> Finale {}", i, spot)
+                                }
+                                _ => unreachable!(),
+                            };
+                            self.options.push((MoveType::Normal { from, to }, label));
+                        }
                     }
                 }
             }
@@ -213,15 +283,51 @@ impl GameState {
         };
 
         if let Some(back_steps) = backward_steps {
+            // Track moves backward
             for i in 0..60 {
                 if self.board.tiles[i] == player {
                     let pos = i as u8;
-                    let to = self.calculate_backward_target(pos, back_steps);
-                    if self.board.tiles[to as usize] != player {
-                        self.options.push((
-                            MoveType::Normal { from: pos, to },
-                            format!("Tile {} -> Back {} to Tile {}", pos, back_steps, to),
-                        ));
+                    let from = Location::Track(pos);
+                    if let Some(to) = self.calculate_backward_target(from, back_steps) {
+                        let valid = match to {
+                            Location::Track(dest) => self.board.tiles[dest as usize] != player,
+                            _ => false,
+                        };
+                        if valid {
+                            let label = match to {
+                                Location::Track(dest) => {
+                                    format!("Tile {} -> Back {} to Tile {}", pos, back_steps, dest)
+                                }
+                                _ => unreachable!(),
+                            };
+                            self.options.push((MoveType::Normal { from, to }, label));
+                        }
+                    }
+                }
+            }
+
+            // Finale moves backward
+            for i in 0..4 {
+                if self.board.finale[p_idx][i] == 1 {
+                    let from = Location::Finale(i as u8);
+                    if let Some(to) = self.calculate_backward_target(from, back_steps) {
+                        let valid = match to {
+                            Location::Track(dest) => self.board.tiles[dest as usize] != player,
+                            Location::Finale(spot) => self.board.finale[p_idx][spot as usize] == 0,
+                            _ => false,
+                        };
+                        if valid {
+                            let label = match to {
+                                Location::Track(dest) => {
+                                    format!("Finale {} -> Back {} to Tile {}", i, back_steps, dest)
+                                }
+                                Location::Finale(spot) => {
+                                    format!("Finale {} -> Finale {}", i, spot)
+                                }
+                                _ => unreachable!(),
+                            };
+                            self.options.push((MoveType::Normal { from, to }, label));
+                        }
                     }
                 }
             }
@@ -254,31 +360,56 @@ impl GameState {
 
         // 8: Split moves
         if self.roll == 8 {
-            let my_cars: Vec<u8> = (0..60)
-                .filter(|&i| self.board.tiles[i] == player)
-                .map(|i| i as u8)
-                .collect();
+            let mut my_cars = Vec::new();
+            for i in 0..60 {
+                if self.board.tiles[i] == player {
+                    my_cars.push(Location::Track(i as u8));
+                }
+            }
+            for i in 0..4 {
+                if self.board.finale[p_idx][i] == 1 {
+                    my_cars.push(Location::Finale(i as u8));
+                }
+            }
+
             if my_cars.len() >= 2 {
                 for split_a in 1..8 {
                     let split_b = 8 - split_a;
                     for (idx, &car_a) in my_cars.iter().enumerate() {
                         for &car_b in my_cars.iter().skip(idx + 1) {
-                            let to_a = self.calculate_forward_target(car_a, split_a);
-                            let to_b = self.calculate_forward_target(car_b, split_b);
-                            if to_a != to_b
-                                && self.board.tiles[to_a as usize] != player
-                                && self.board.tiles[to_b as usize] != player
-                            {
-                                self.options.push((
-                                    MoveType::Split {
-                                        first: (car_a, to_a),
-                                        second: (car_b, to_b),
-                                    },
-                                    format!(
-                                        "Split 8: Tile {} (+{}) & Tile {} (+{})",
-                                        car_a, split_a, car_b, split_b
-                                    ),
-                                ));
+                            if let (Some(to_a), Some(to_b)) = (
+                                self.calculate_target(car_a, split_a),
+                                self.calculate_target(car_b, split_b),
+                            ) {
+                                if to_a != to_b {
+                                    let valid_a = match to_a {
+                                        Location::Track(pos) => {
+                                            self.board.tiles[pos as usize] != player
+                                        }
+                                        Location::Finale(_) => true,
+                                        Location::StartYard => false,
+                                    };
+                                    let valid_b = match to_b {
+                                        Location::Track(pos) => {
+                                            self.board.tiles[pos as usize] != player
+                                        }
+                                        Location::Finale(_) => true,
+                                        Location::StartYard => false,
+                                    };
+
+                                    if valid_a && valid_b {
+                                        self.options.push((
+                                            MoveType::Split {
+                                                first: (car_a, to_a),
+                                                second: (car_b, to_b),
+                                            },
+                                            format!(
+                                                "Split 8: {:?} (+{}) & {:?} (+{})",
+                                                car_a, split_a, car_b, split_b
+                                            ),
+                                        ));
+                                    }
+                                }
                             }
                         }
                     }
@@ -287,26 +418,40 @@ impl GameState {
         }
     }
 
+    fn apply_normal_move(&mut self, from: Location, to: Location) {
+        let p_idx = self.turn as usize;
+        match from {
+            Location::Finale(idx) => {
+                self.board.finale[p_idx][idx as usize] = 0;
+            }
+            Location::StartYard => {
+                self.board.start[p_idx] -= 1;
+            }
+            Location::Track(pos) => {
+                self.board.tiles[pos as usize] = 8;
+            }
+        }
+
+        match to {
+            Location::Finale(idx) => {
+                self.board.finale[p_idx][idx as usize] = 1;
+            }
+            Location::StartYard => {}
+            Location::Track(pos) => {
+                let occupied = self.board.tiles[pos as usize];
+                if occupied < 4 {
+                    self.board.start[occupied as usize] += 1;
+                }
+                self.board.tiles[pos as usize] = self.turn;
+            }
+        }
+    }
+
     fn execute_move(&mut self, m: MoveType) {
+        let p_idx = self.turn as usize;
         match m {
             MoveType::Normal { from, to } => {
-                if from >= 200 {
-                    self.board.finale[self.turn as usize][from as usize - 200] = 0;
-                } else if from >= 100 {
-                    self.board.start[self.turn as usize] -= 1;
-                } else {
-                    self.board.tiles[from as usize] = 8;
-                }
-
-                if to >= 200 {
-                    self.board.finale[self.turn as usize][to as usize - 200] = 1;
-                } else {
-                    let occupied = self.board.tiles[to as usize];
-                    if occupied != 8 {
-                        self.board.start[occupied as usize] += 1;
-                    }
-                    self.board.tiles[to as usize] = self.turn;
-                }
+                self.apply_normal_move(from, to);
             }
             MoveType::Swap { my_pos, opp_pos } => {
                 let opp = self.board.tiles[opp_pos as usize];
@@ -314,18 +459,11 @@ impl GameState {
                 self.board.tiles[opp_pos as usize] = self.turn;
             }
             MoveType::Split { first, second } => {
-                self.execute_move(MoveType::Normal {
-                    from: first.0,
-                    to: first.1,
-                });
-                self.execute_move(MoveType::Normal {
-                    from: second.0,
-                    to: second.1,
-                });
-                return;
+                self.apply_normal_move(first.0, first.1);
+                self.apply_normal_move(second.0, second.1);
             }
             MoveType::Pinch { target_tile } => {
-                self.board.start[self.turn as usize] -= 1;
+                self.board.start[p_idx] -= 1;
                 let opponent = self.board.tiles[target_tile as usize];
                 if opponent < 4 {
                     self.board.start[opponent as usize] += 1;
@@ -354,8 +492,11 @@ impl GameState {
             return;
         }
 
-        if let Some((first_move, _)) = self.options.first().cloned() {
-            self.execute_move(first_move);
+        if !self.options.is_empty() {
+            let mut rng = rand::rng();
+            let idx = rng.random_range(0..self.options.len());
+            let (chosen_move, _) = self.options[idx].clone();
+            self.execute_move(chosen_move);
         } else {
             self.pass_turn();
         }

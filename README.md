@@ -11,6 +11,9 @@
 - [x] Add a basic AI that just chooses the first option
 - [ ] Add an intermediate AI that calculates the total distance left for all of its pieces for each option and chooses the min distance for itself
 - [ ] Add an expert AI that also factors in oponents positions/total distance remaining
+- [ ] New game
+- [ ] Better won the game celebration
+- [ ] Number of AI
 
 ### Demo
 ![Demo](demo.png)
