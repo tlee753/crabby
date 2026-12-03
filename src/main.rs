@@ -1,13 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod arrow;
 mod board;
 mod game;
 
+use arrow::Arrow;
 use board::{BoardCanvas, Highlight};
-use game::{Game, Move, PLAYER_NAMES, PLAYERS};
+use game::{Game, MOVE_ICON, Move, PLAYER_NAMES, PLAYERS};
 use iced::font::Family;
-use iced::widget::{Canvas, Column, button, column, container, mouse_area, row, scrollable, text};
-use iced::{Background, Color, Element, Font, Length, Task, window};
+use iced::widget::{
+    Canvas, Column, button, column, container, mouse_area, responsive, row, scrollable, text,
+};
+use iced::{Background, Color, Element, Font, Length, Settings, Size, Task, window};
 use std::time::Duration;
 
 pub const LEXEND: Font = Font {
@@ -23,7 +27,17 @@ pub const PLAYER_COLORS: [Color; PLAYERS] = [
 ];
 
 const AI_DELAY: Duration = Duration::from_millis(300);
-const DIM: Color = Color::from_rgb(0.7, 0.7, 0.7);
+/// Base text size; headings are scaled up from it.
+const TEXT_SIZE: f32 = 20.0;
+const HEADING_SIZE: f32 = TEXT_SIZE * 1.4;
+/// Text on the player-coloured buttons.
+const BUTTON_TEXT: Color = Color::BLACK;
+/// The sidebar takes whatever width the square board doesn't need, within these
+/// bounds; below the minimum, the board shrinks instead.
+const SIDEBAR_MIN_WIDTH: f32 = 320.0;
+const SIDEBAR_MAX_WIDTH: f32 = 560.0;
+/// Height of the move description box, so the option list below it never shifts.
+const DESCRIPTION_HEIGHT: f32 = 190.0;
 
 #[derive(Debug, Clone)]
 enum Message {
@@ -44,6 +58,10 @@ struct App {
 pub fn main() -> iced::Result {
     iced::application(App::boot, App::update, App::view)
         .title("Crabby")
+        .settings(Settings {
+            default_text_size: TEXT_SIZE.into(),
+            ..Default::default()
+        })
         .font(include_bytes!("lexend.ttf"))
         .default_font(LEXEND)
         .window(window::Settings {
@@ -97,11 +115,49 @@ impl App {
         self.schedule_ai()
     }
 
+    /// The option under the cursor, if a human is choosing.
+    fn hovered_move(&self) -> Option<&Move> {
+        self.hovered
+            .filter(|_| self.game.has_human_options())
+            .and_then(|i| self.game.options.get(i))
+    }
+
+    /// The colour of everything on the sidebar: the current player's, or the winner's.
+    fn accent(&self) -> Color {
+        PLAYER_COLORS[self.game.winner.unwrap_or(self.game.turn) as usize]
+    }
+
+    /// A centred line of large text at the top of the sidebar.
+    fn heading(&self, content: String) -> Element<'_, Message> {
+        text(content)
+            .size(HEADING_SIZE)
+            .color(self.accent())
+            .width(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .into()
+    }
+
+    /// A button filled with the player colour.
+    /// Any [`MOVE_ICON`] in `label` is drawn as a vector arrow.
     fn player_button(&self, label: String, msg: Message) -> Element<'_, Message> {
-        let color = PLAYER_COLORS[self.game.turn as usize];
-        button(text(label))
+        let color = self.accent();
+        let mut content = row![].spacing(6).align_y(iced::Alignment::Center);
+        for (i, part) in label.split(MOVE_ICON).enumerate() {
+            if i > 0 {
+                content = content.push(
+                    Canvas::new(Arrow { color: BUTTON_TEXT })
+                        .width(Length::Fixed(TEXT_SIZE * 1.3))
+                        .height(Length::Fixed(TEXT_SIZE)),
+                );
+            }
+            let part = part.trim();
+            if !part.is_empty() {
+                content = content.push(text(part.to_string()));
+            }
+        }
+        button(content.wrap())
             .on_press(msg)
-            .padding(12)
+            .padding(14)
             .width(Length::Fill)
             .style(move |_theme, status| {
                 let alpha = match status {
@@ -111,7 +167,7 @@ impl App {
                 };
                 button::Style {
                     background: Some(Background::Color(Color { a: alpha, ..color })),
-                    text_color: Color::BLACK,
+                    text_color: BUTTON_TEXT,
                     border: iced::Border {
                         radius: 10.0.into(),
                         ..Default::default()
@@ -123,21 +179,20 @@ impl App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let game = &self.game;
-        let color = PLAYER_COLORS[game.turn as usize];
-        let name = PLAYER_NAMES[game.turn as usize];
+        responsive(move |size| self.layout(size)).into()
+    }
 
-        let header = column![
-            text(format!("Round {}", game.round))
-                .size(24)
-                .color(Color::WHITE)
-        ];
+    fn layout(&self, size: Size) -> Element<'_, Message> {
+        let game = &self.game;
+        let name = PLAYER_NAMES[game.turn as usize];
+        let color = self.accent();
+        let soft = Color { a: 0.8, ..color };
+
+        let header = self.heading(format!("Round {}", game.round));
 
         let body: Element<'_, Message> = if let Some(winner) = game.winner {
             column![
-                text(format!("{} wins!", PLAYER_NAMES[winner as usize]))
-                    .size(28)
-                    .color(PLAYER_COLORS[winner as usize]),
+                self.heading(format!("{} wins!", PLAYER_NAMES[winner as usize])),
                 self.player_button("New Game".into(), Message::NewGame),
             ]
             .spacing(20)
@@ -145,7 +200,7 @@ impl App {
         } else {
             let ai_tag = if game.current_is_ai() { " [AI]" } else { "" };
             let options: Element<'_, Message> = if game.current_is_ai() {
-                text("AI is thinking...").color(DIM).into()
+                text("AI is thinking...").color(soft).into()
             } else if game.options.is_empty() {
                 self.player_button("No Valid Moves - Pass".into(), Message::Pass)
             } else {
@@ -163,11 +218,26 @@ impl App {
                 .spacing(8)
                 .into()
             };
+            let description = self
+                .hovered_move()
+                .map_or_else(|| game.roll_rules(), |m| game.explain(m));
+            let description = container(text(description).color(Color::WHITE))
+                .padding(14)
+                .width(Length::Fill)
+                .height(Length::Fixed(DESCRIPTION_HEIGHT))
+                .clip(true)
+                .style(move |_| container::Style {
+                    border: iced::Border {
+                        color: Color { a: 0.5, ..color },
+                        width: 1.0,
+                        radius: 10.0.into(),
+                    },
+                    ..Default::default()
+                });
             column![
-                text(format!("Turn: {name}{ai_tag}")).size(22).color(color),
-                text(format!("Dice Roll: {}", game.roll))
-                    .size(20)
-                    .color(Color::WHITE),
+                self.heading(format!("Turn: {name}{ai_tag}")),
+                self.heading(format!("Dice Roll: {}", game.roll)),
+                description,
                 options,
             ]
             .spacing(20)
@@ -176,25 +246,23 @@ impl App {
 
         let sidebar = container(column![header, body].spacing(20))
             .padding(20)
-            .width(Length::Fixed(320.0))
+            .width(Length::Fixed(
+                (size.width - size.height).clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH),
+            ))
             .height(Length::Fill)
             .style(|_| container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.12, 0.12, 0.14))),
+                background: Some(Background::Color(Color::BLACK)),
                 ..Default::default()
             });
 
-        let highlight = self
-            .hovered
-            .filter(|_| game.has_human_options())
-            .and_then(|i| game.options.get(i))
-            .map(|m| {
-                let (from, to) = game.move_path(m);
-                Highlight {
-                    player: game.turn,
-                    from,
-                    to,
-                }
-            });
+        let highlight = self.hovered_move().map(|m| {
+            let (from, to) = game.move_path(m);
+            Highlight {
+                player: game.turn,
+                from,
+                to,
+            }
+        });
 
         let board = Canvas::new(BoardCanvas {
             board: game.board,

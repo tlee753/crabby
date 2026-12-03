@@ -3,6 +3,7 @@ use crate::game::{
 };
 use crate::{LEXEND, PLAYER_COLORS};
 use iced::alignment;
+use iced::border::Radius;
 use iced::mouse::Cursor;
 use iced::widget::canvas::{Frame, Geometry, LineCap, LineJoin, Path, Program, Stroke, Text};
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme};
@@ -14,7 +15,7 @@ const EDGE: usize = GRID - 1;
 const BORDER: Color = Color::from_rgb(60.0 / 255.0, 60.0 / 255.0, 70.0 / 255.0);
 const TILE_NUMBER: Color = Color::from_rgb(0.4, 0.4, 0.4);
 const SOURCE_RING: Color = Color::WHITE;
-const TURBO: Color = Color::from_rgba(1.0, 0.55, 0.1, 0.55);
+const TURBO: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.3);
 
 /// Top-left cell of each player's 2x2 pit.
 const PIT_ORIGINS: [(i32, i32); PLAYERS] = [(5, 5), (9, 5), (9, 9), (5, 9)];
@@ -23,6 +24,30 @@ const LANE_DIRS: [(i32, i32); PLAYERS] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 /// Shift of each endzone's top-left cell so the 2x2 block sits at the end of its lane.
 const ENDZONE_SHIFT: [(i32, i32); PLAYERS] = [(0, 0), (-1, 0), (-1, -1), (0, -1)];
 const BLOCK_2X2: [(i32, i32); 4] = [(0, 0), (1, 0), (0, 1), (1, 1)];
+/// The outer corner of each cell in a 2x2 block, in [`BLOCK_2X2`] order.
+const BLOCK_CORNERS: [Corner; 4] = [
+    Corner::TopLeft,
+    Corner::TopRight,
+    Corner::BottomLeft,
+    Corner::BottomRight,
+];
+/// The board corner each start tile sits in, in player order.
+const START_CORNERS: [Corner; PLAYERS] = [
+    Corner::TopLeft,
+    Corner::TopRight,
+    Corner::BottomRight,
+    Corner::BottomLeft,
+];
+/// How rounded the outer corners of the board and the 2x2 blocks are, as a fraction of a cell.
+const CORNER_RADIUS: f32 = 0.3;
+
+#[derive(Debug, Clone, Copy)]
+enum Corner {
+    TopLeft,
+    TopRight,
+    BottomRight,
+    BottomLeft,
+}
 
 type Cell = (i32, i32);
 
@@ -73,6 +98,15 @@ pub struct Highlight {
     pub player: u8,
     pub from: Vec<Location>,
     pub to: Vec<Location>,
+}
+
+/// The rounded, translucent stroke used for board features like slicks and turbos.
+fn soft_stroke(color: Color, width: f32) -> Stroke<'static> {
+    Stroke::default()
+        .with_color(color)
+        .with_width(width)
+        .with_line_cap(LineCap::Round)
+        .with_line_join(LineJoin::Round)
 }
 
 pub struct BoardCanvas {
@@ -134,7 +168,22 @@ impl Painter {
     }
 
     fn tile(&mut self, c: Cell, fill: Color, border: Color) {
-        let rect = Path::rectangle(self.top_left(c), Size::new(self.cell, self.cell));
+        self.rounded_tile(c, fill, border, None);
+    }
+
+    /// A tile with one corner rounded, for the outside corners of the board and blocks.
+    fn rounded_tile(&mut self, c: Cell, fill: Color, border: Color, corner: Option<Corner>) {
+        let r = self.cell * CORNER_RADIUS;
+        let mut radius = Radius::default();
+        match corner {
+            Some(Corner::TopLeft) => radius.top_left = r,
+            Some(Corner::TopRight) => radius.top_right = r,
+            Some(Corner::BottomRight) => radius.bottom_right = r,
+            Some(Corner::BottomLeft) => radius.bottom_left = r,
+            None => {}
+        }
+        let rect =
+            Path::rounded_rectangle(self.top_left(c), Size::new(self.cell, self.cell), radius);
         self.frame.fill(&rect, fill);
         self.frame
             .stroke(&rect, Stroke::default().with_color(border).with_width(1.5));
@@ -149,25 +198,12 @@ impl Painter {
                 b.line_to(pt);
             }
         });
-        self.frame.stroke(
-            &path,
-            Stroke::default()
-                .with_color(color)
-                .with_width(self.cell * 0.45)
-                .with_line_cap(LineCap::Round)
-                .with_line_join(LineJoin::Round),
-        );
-        // Mark the tile you have to land on to slide.
-        self.frame.stroke(
-            &Path::circle(points[0], self.cell * 0.4),
-            Stroke::default()
-                .with_color(Color { a: 0.9, ..color })
-                .with_width(2.0),
-        );
+        self.frame
+            .stroke(&path, soft_stroke(color, self.cell * 0.45));
     }
 
-    /// Two chevrons pointing along `(dx, dy)`.
-    fn chevrons(&mut self, c: Cell, (dx, dy): Cell, color: Color) {
+    /// A thick translucent chevron pointing along `(dx, dy)`, in the same style as the slicks.
+    fn chevron(&mut self, c: Cell, (dx, dy): Cell, color: Color) {
         let center = self.center(c);
         let (dx, dy) = (dx as f32 * self.cell, dy as f32 * self.cell);
         let at = |along: f32, across: f32| {
@@ -177,20 +213,12 @@ impl Painter {
             )
         };
         let path = Path::new(|b| {
-            for shift in [-0.12, 0.12] {
-                b.move_to(at(shift - 0.1, -0.25));
-                b.line_to(at(shift + 0.1, 0.0));
-                b.line_to(at(shift - 0.1, 0.25));
-            }
+            b.move_to(at(-0.22, -0.28));
+            b.line_to(at(0.22, 0.0));
+            b.line_to(at(-0.22, 0.28));
         });
-        self.frame.stroke(
-            &path,
-            Stroke::default()
-                .with_color(color)
-                .with_width(self.cell * 0.08)
-                .with_line_cap(LineCap::Round)
-                .with_line_join(LineJoin::Round),
-        );
+        self.frame
+            .stroke(&path, soft_stroke(color, self.cell * 0.2));
     }
 
     /// An outline around a car that the hovered move picks up.
@@ -259,13 +287,14 @@ impl<Message> Program<Message> for BoardCanvas {
         for tile in 0..TRACK_LEN {
             let c = track_cell(tile);
             match START_TILES.iter().position(|&s| s as usize == tile) {
-                Some(owner) => p.tile(
+                Some(owner) => p.rounded_tile(
                     c,
                     Color {
                         a: 0.5,
                         ..PLAYER_COLORS[owner]
                     },
                     BORDER,
+                    Some(START_CORNERS[owner]),
                 ),
                 None => p.tile(c, Color::BLACK, BORDER),
             }
@@ -276,7 +305,7 @@ impl<Message> Program<Message> for BoardCanvas {
             p.strip(&cells, Color { a: 0.3, ..*color });
         }
         for &turbo in &TURBOS {
-            p.chevrons(track_cell(turbo as usize), track_dir(turbo as usize), TURBO);
+            p.chevron(track_cell(turbo as usize), track_dir(turbo as usize), TURBO);
         }
 
         for tile in 0..TRACK_LEN {
@@ -284,7 +313,7 @@ impl<Message> Program<Message> for BoardCanvas {
             match self.board.track[tile] {
                 Some(car) => p.car(c, PLAYER_COLORS[car as usize]),
                 None if !START_TILES.contains(&(tile as u8)) => {
-                    p.label(c, tile.to_string(), TILE_NUMBER, 0.3)
+                    p.label(c, tile.to_string(), TILE_NUMBER, 0.38)
                 }
                 None => {}
             }
@@ -293,9 +322,9 @@ impl<Message> Program<Message> for BoardCanvas {
         for (player, &color) in PLAYER_COLORS.iter().enumerate() {
             let faded = Color { a: 0.25, ..color };
 
-            for i in 0..BLOCK_2X2.len() {
+            for (i, &corner) in BLOCK_CORNERS.iter().enumerate() {
                 let c = pit_cell(player, i);
-                p.tile(c, faded, color);
+                p.rounded_tile(c, faded, color, Some(corner));
                 if i < self.board.pit[player] as usize {
                     p.car(c, color);
                 }
@@ -307,13 +336,15 @@ impl<Message> Program<Message> for BoardCanvas {
                 if self.board.finale[player][i] {
                     p.car(c, color);
                 } else {
-                    p.label(c, i.to_string(), Color { a: 0.6, ..color }, 0.35);
+                    p.label(c, i.to_string(), Color { a: 0.6, ..color }, 0.42);
                 }
             }
 
-            for i in 0..BLOCK_2X2.len() {
+            // The endzone cell the lane runs into stays square so it lines up with the lane.
+            let lane_end = lane_cell(player, LANE_LEN as usize);
+            for (i, &corner) in BLOCK_CORNERS.iter().enumerate() {
                 let c = endzone_cell(player, i);
-                p.tile(c, faded, color);
+                p.rounded_tile(c, faded, color, (c != lane_end).then_some(corner));
                 if i < self.board.endzone[player] as usize {
                     p.car(c, color);
                 }

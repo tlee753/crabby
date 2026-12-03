@@ -7,6 +7,9 @@ pub const TRACK_LEN: usize = 60;
 pub const LANE_LEN: u8 = 4;
 pub const CARS_PER_PLAYER: u8 = 4;
 
+/// Marks where an arrow goes in a button label; the UI draws it as a vector arrow.
+pub const MOVE_ICON: &str = "→";
+
 pub const PLAYER_NAMES: [&str; PLAYERS] = ["Red", "Yellow", "Green", "Blue"];
 
 /// Track tile each player's cars enter on from the pit.
@@ -145,6 +148,24 @@ impl Board {
             Location::Track(t) => is_turbo(t) || self.track[t as usize] != Some(player),
             Location::Finale(i) => !self.finale[player as usize][i as usize],
             Location::Endzone => true,
+        }
+    }
+
+    /// Plays `m` for `player`.
+    fn apply(&mut self, player: u8, m: Move) {
+        match m {
+            Move::Step { from, to } => {
+                self.move_car(player, from, to);
+            }
+            Move::Swap { mine, theirs } => self.swap(mine, theirs),
+            Move::Split { first, second } => {
+                self.move_car(player, first.0, first.1);
+                self.move_car(player, second.0, second.1);
+            }
+            Move::Pinch { tile } => {
+                self.pit[player as usize] -= 1;
+                self.land(player, tile, false);
+            }
         }
     }
 
@@ -290,31 +311,33 @@ impl Game {
         self.winner.is_none() && !self.current_is_ai() && !self.options.is_empty()
     }
 
+    /// The short label for an option button.
     pub fn describe(&self, m: &Move) -> String {
         let p = self.turn;
         let owner = |t: u8| PLAYER_NAMES[self.board.track[t as usize].unwrap_or(0) as usize];
+        let slick_note = |t: u8| {
+            slide_end(p, t)
+                .map(|end| format!(" (slick to Tile {end})"))
+                .unwrap_or_default()
+        };
         match *m {
-            Move::Step { from, to } => format!("{from} -> {to}{}", self.landing_note(to)),
-            Move::Swap { mine, theirs } => {
-                let mut label = format!("Swap Tile {mine} with {} at Tile {theirs}", owner(theirs));
-                if let Some(end) = slide_end(p, theirs) {
-                    label += &format!(" (slick to Tile {end}!)");
-                }
-                label
+            Move::Step { from, to } => {
+                format!("{from} {MOVE_ICON} {to}{}", self.landing_note(to))
             }
+            Move::Swap { mine, theirs } => format!(
+                "Swap Tile {mine} with {} at Tile {theirs}{}",
+                owner(theirs),
+                slick_note(theirs)
+            ),
             Move::Split {
                 first: (a, a_to),
                 second: (b, b_to),
             } => format!(
-                "Split: {a} -> {a_to}{}, {b} -> {b_to}",
+                "{a} {MOVE_ICON} {a_to}{}  ·  {b} {MOVE_ICON} {b_to}",
                 self.landing_note(a_to)
             ),
             Move::Pinch { tile } => {
-                let mut label = format!("Pinch {} at Tile {tile}", owner(tile));
-                if let Some(end) = slide_end(p, tile) {
-                    label += &format!(" (slick to Tile {end}!)");
-                }
-                label
+                format!("Pinch {} at Tile {tile}{}", owner(tile), slick_note(tile))
             }
         }
     }
@@ -339,16 +362,159 @@ impl Game {
         }
     }
 
-    /// What landing on `to` will set off, e.g. " (slick to Tile 1!)".
+    /// What the current roll lets you do.
+    pub fn roll_rules(&self) -> String {
+        let n = self.roll;
+        match n {
+            1 | 12 => format!(
+                "Move a car out of pit row onto your start tile, or move a car {n} {} forward.",
+                if n == 1 { "space" } else { "spaces" }
+            ),
+            3 => "Move a car 3 spaces forward, then take another turn.".into(),
+            6 => "Move a car 6 spaces forward or 9 spaces back.".into(),
+            7 => "Move a car 7 spaces forward, or swap one of your cars with another player's car."
+                .into(),
+            8 => "Move a car 8 spaces forward, or split the 8 between two of your cars.".into(),
+            9 => "Move a car 9 spaces forward or 6 spaces back.".into(),
+            11 => "Move a car 11 spaces forward or 1 space back.".into(),
+            13 => "Pinch! Move a car out of pit row onto any tile with another player's car, \
+                   sending that car back to its pit row."
+                .into(),
+            _ => format!("Move a car {n} spaces forward."),
+        }
+    }
+
+    /// A plain-English account of `m` and everything it sets off.
+    pub fn explain(&self, m: &Move) -> String {
+        let player = self.turn;
+        let name = |p: u8| PLAYER_NAMES[p as usize];
+        let owner = |t: u8| self.board.track[t as usize].unwrap_or(player);
+        let mut text = match *m {
+            Move::Step { from, to } => self.explain_step(from, to),
+            Move::Swap { mine, theirs } => {
+                let them = owner(theirs);
+                let mut text = format!(
+                    "Trade places with {}'s car: yours goes to Tile {theirs}, theirs comes to Tile {mine}.",
+                    name(them)
+                );
+                if let Some(end) = slide_end(player, theirs) {
+                    text += &format!(" Your car hits an oil slick and slides to Tile {end}.");
+                }
+                if let Some(end) = slide_end(them, mine) {
+                    text += &format!(" Their car hits an oil slick and slides to Tile {end}.");
+                }
+                text
+            }
+            Move::Split { first, second } => format!(
+                "Split the 8 between two cars. {} Then: {}",
+                self.explain_step(first.0, first.1),
+                self.explain_step(second.0, second.1)
+            ),
+            Move::Pinch { tile } => {
+                let mut text = format!(
+                    "Bring a car out of pit row and pinch {}'s car on Tile {tile}.",
+                    name(owner(tile))
+                );
+                if let Some(end) = slide_end(player, tile) {
+                    text += &format!(" It's on an oil slick, so you slide to Tile {end}.");
+                }
+                text
+            }
+        };
+
+        // Play it out on a copy of the board to report what actually happens.
+        let mut after = self.board;
+        after.apply(player, *m);
+        let leaving_pit = match *m {
+            Move::Pinch { .. } => 1,
+            Move::Step {
+                from: Location::Pit,
+                ..
+            } => 1,
+            _ => 0,
+        };
+        for p in 0..PLAYERS as u8 {
+            let i = p as usize;
+            let mut sent = after.pit[i] as i32 - self.board.pit[i] as i32;
+            if p == player {
+                sent += leaving_pit;
+            }
+            if sent > 0 && p == player {
+                let goes = if sent == 1 { "goes" } else { "go" };
+                text += &format!(" {sent} of your own cars {goes} back to pit row.");
+            } else if sent > 0 {
+                let cars = if sent == 1 { "car" } else { "cars" };
+                text += &format!(" Sends {sent} {} {cars} back to pit row.", name(p));
+            }
+            let launched = after.finale[i].iter().filter(|&&f| f).count() as i32
+                - self.board.finale[i].iter().filter(|&&f| f).count() as i32;
+            if p != player && launched > 0 {
+                text += &format!(" Launches {} into its finale lane.", name(p));
+            }
+        }
+        if after.endzone[player as usize] == CARS_PER_PLAYER {
+            text += " That's your last car home, so you win!";
+        }
+        text
+    }
+
+    /// Describes one car's move from `from` to `to`, not counting its effects on other cars.
+    fn explain_step(&self, from: Location, to: Location) -> String {
+        let player = self.turn;
+        let place = |loc: Location| match loc {
+            Location::Endzone => "the endzone".to_string(),
+            other => other.to_string(),
+        };
+        let mut text = match from {
+            Location::Pit => format!("Bring a car out of pit row onto {}.", place(to)),
+            _ => {
+                let delta = (1..=12)
+                    .chain((1..=9).map(|n| -n))
+                    .find(|&d| step(player, from, d) == Some(to))
+                    .unwrap_or(0);
+                let (dir, n) = if delta < 0 {
+                    ("back", -delta)
+                } else {
+                    ("forward", delta)
+                };
+                let spaces = if n == 1 { "space" } else { "spaces" };
+                format!(
+                    "Move your car on {} {dir} {n} {spaces} to {}.",
+                    place(from),
+                    place(to)
+                )
+            }
+        };
+        if let Location::Track(t) = to {
+            if let Some(end) = slide_end(player, t) {
+                let owner = PLAYER_NAMES[(0..PLAYERS)
+                    .find(|&o| slick_tiles(o).next() == Some(t))
+                    .unwrap_or(0)];
+                text += &format!(
+                    " It hits {owner}'s oil slick and slides to Tile {end}, wiping out every car on it."
+                );
+            } else if let Some(car) = self.board.track[t as usize].filter(|_| is_turbo(t)) {
+                let who = if car == player {
+                    "Your car there".to_string()
+                } else {
+                    format!("{}'s car there", PLAYER_NAMES[car as usize])
+                };
+                text += &format!(" {who} is on a turbo and gets launched ahead.");
+            }
+        }
+        text
+    }
+
+    /// What landing on `to` will set off, e.g. " (slick to Tile 1)".
     fn landing_note(&self, to: Location) -> String {
         let Location::Track(t) = to else {
             return String::new();
         };
         if let Some(end) = slide_end(self.turn, t) {
-            return format!(" (slick to Tile {end}!)");
+            return format!(" (slick to Tile {end})");
         }
         match self.board.track[t as usize] {
-            Some(car) if is_turbo(t) => format!(" (turbo {})", PLAYER_NAMES[car as usize]),
+            Some(car) if is_turbo(t) => format!(" (launch {})", PLAYER_NAMES[car as usize]),
             Some(car) => format!(" (bump {})", PLAYER_NAMES[car as usize]),
             None => String::new(),
         }
@@ -458,20 +624,7 @@ impl Game {
 
     pub fn play(&mut self, m: Move) {
         let player = self.turn;
-        match m {
-            Move::Step { from, to } => {
-                self.board.move_car(player, from, to);
-            }
-            Move::Swap { mine, theirs } => self.board.swap(mine, theirs),
-            Move::Split { first, second } => {
-                self.board.move_car(player, first.0, first.1);
-                self.board.move_car(player, second.0, second.1);
-            }
-            Move::Pinch { tile } => {
-                self.board.pit[player as usize] -= 1;
-                self.board.land(player, tile, false);
-            }
-        }
+        self.board.apply(player, m);
 
         if self.board.endzone[player as usize] == CARS_PER_PLAYER {
             self.winner = Some(player);
@@ -677,5 +830,40 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn explains_moves_and_their_effects() {
+        let mut game = Game::new();
+        game.turn = 1;
+        game.board = board_with(&[(50, 1), (57, 0), (0, 1)]);
+        let slide = Move::Step {
+            from: Location::Track(50),
+            to: Location::Track(56),
+        };
+        assert_eq!(
+            game.explain(&slide),
+            "Move your car on Tile 50 forward 6 spaces to Tile 56. It hits Red's oil slick and \
+             slides to Tile 1, wiping out every car on it. Sends 1 Red car back to pit row. \
+             1 of your own cars goes back to pit row."
+        );
+
+        game.turn = 0;
+        game.board = board_with(&[(2, 0)]);
+        let back = Move::Step {
+            from: Location::Track(2),
+            to: Location::Track(53),
+        };
+        assert_eq!(
+            game.explain(&back),
+            "Move your car on Tile 2 back 9 spaces to Tile 53."
+        );
+
+        game.board = board_with(&[(18, 1)]);
+        assert_eq!(
+            game.explain(&Move::Pinch { tile: 18 }),
+            "Bring a car out of pit row and pinch Yellow's car on Tile 18. \
+             Sends 1 Yellow car back to pit row."
+        );
     }
 }
