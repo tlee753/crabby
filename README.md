@@ -1,6 +1,9 @@
 # Crabby
 - Iced remake of a fun childhood game with a bit more automation in gameplay
 
+### Demo
+![Demo](demo.png)
+
 ### Storytime
 - Basically I was playing an old not-to-be-named bumping game on max difficulty and I was sure the AI was cheating with its dice rolls, like even when I was playing completely optimally with 3 humans against it, it would get BS rolls all the time
 - Also just wanted to stop using compatability layers to be able to play the game
@@ -14,9 +17,6 @@
 - [x] New game
 - [ ] Better won the game celebration
 - [ ] Number of AI
-
-### Demo
-![Demo](demo.png)
 
 ### Moves
 1) Move a car from your pit row to your start space, or move a car on the track one space forward
