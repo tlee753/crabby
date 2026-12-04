@@ -2,11 +2,12 @@ use iced::mouse::Cursor;
 use iced::widget::canvas::{Frame, Geometry, LineCap, LineJoin, Path, Program, Stroke};
 use iced::{Color, Point, Rectangle, Renderer, Theme};
 
-/// A right-pointing arrow drawn as vector lines, for use inline with text.
+/// A right-pointing (or, if `backward`, left-pointing) arrow drawn as vector lines, for use inline with text.
 /// Lexend has no arrow glyphs, and emoji arrows are hard to read on the
 /// coloured sidebar.
 pub struct Arrow {
     pub color: Color,
+    pub backward: bool,
 }
 
 impl<Message> Program<Message> for Arrow {
@@ -23,15 +24,21 @@ impl<Message> Program<Message> for Arrow {
         let mut frame = Frame::new(renderer, bounds.size());
         let (w, h) = (bounds.width, bounds.height);
         let mid = h / 2.0;
-        let (left, right) = (w * 0.15, w * 0.85);
-        let head = h * 0.28;
+        // `tail` and `tip` are the x coordinates of the shaft's ends; the head
+        // sits at `tip` and points away from `tail`.
+        let (tail, tip) = if self.backward {
+            (w * 0.85, w * 0.15)
+        } else {
+            (w * 0.15, w * 0.85)
+        };
+        let head = (h * 0.28).copysign(tip - tail);
 
         let path = Path::new(|b| {
-            b.move_to(Point::new(left, mid));
-            b.line_to(Point::new(right, mid));
-            b.move_to(Point::new(right - head, mid - head));
-            b.line_to(Point::new(right, mid));
-            b.line_to(Point::new(right - head, mid + head));
+            b.move_to(Point::new(tail, mid));
+            b.line_to(Point::new(tip, mid));
+            b.move_to(Point::new(tip - head, mid - head.abs()));
+            b.line_to(Point::new(tip, mid));
+            b.line_to(Point::new(tip - head, mid + head.abs()));
         });
         frame.stroke(
             &path,

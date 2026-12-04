@@ -9,6 +9,8 @@ pub const CARS_PER_PLAYER: u8 = 4;
 
 /// Marks where an arrow goes in a button label; the UI draws it as a vector arrow.
 pub const MOVE_ICON: &str = "→";
+/// Like [`MOVE_ICON`], but for a backward move: the UI draws a left-pointing arrow.
+pub const BACK_ICON: &str = "←";
 
 pub const PLAYER_NAMES: [&str; PLAYERS] = ["Red", "Yellow", "Green", "Blue"];
 
@@ -84,6 +86,22 @@ fn distance_to_endzone(player: u8, loc: Location) -> Option<i16> {
         }
         Location::Finale(i) => Some((LANE_LEN - i) as i16),
         Location::Endzone => Some(0),
+    }
+}
+
+/// How many spaces (negative = backward) take `player`'s car from `from` to
+/// `to`, or `None` if no single roll does. Forward moves are preferred.
+fn step_delta(player: u8, from: Location, to: Location) -> Option<i8> {
+    (1..=12)
+        .chain((1..=9).map(|n| -n))
+        .find(|&d| step(player, from, d) == Some(to))
+}
+
+/// The arrow marker for `player` moving a car from `from` to `to`.
+fn arrow(player: u8, from: Location, to: Location) -> &'static str {
+    match step_delta(player, from, to) {
+        Some(d) if d < 0 => BACK_ICON,
+        _ => MOVE_ICON,
     }
 }
 
@@ -322,7 +340,7 @@ impl Game {
         };
         match *m {
             Move::Step { from, to } => {
-                format!("{from} {MOVE_ICON} {to}{}", self.landing_note(to))
+                format!("{from} {} {to}{}", arrow(p, from, to), self.landing_note(to))
             }
             Move::Swap { mine, theirs } => format!(
                 "Swap Tile {mine} with {} at Tile {theirs}{}",
@@ -333,8 +351,10 @@ impl Game {
                 first: (a, a_to),
                 second: (b, b_to),
             } => format!(
-                "{a} {MOVE_ICON} {a_to}{}  ·  {b} {MOVE_ICON} {b_to}",
-                self.landing_note(a_to)
+                "{a} {} {a_to}{}  ·  {b} {} {b_to}",
+                arrow(p, a, a_to),
+                self.landing_note(a_to),
+                arrow(p, b, b_to)
             ),
             Move::Pinch { tile } => {
                 format!("Pinch {} at Tile {tile}{}", owner(tile), slick_note(tile))
@@ -468,10 +488,7 @@ impl Game {
         let mut text = match from {
             Location::Pit => format!("Bring a car out of pit row onto {}.", place(to)),
             _ => {
-                let delta = (1..=12)
-                    .chain((1..=9).map(|n| -n))
-                    .find(|&d| step(player, from, d) == Some(to))
-                    .unwrap_or(0);
+                let delta = step_delta(player, from, to).unwrap_or(0);
                 let (dir, n) = if delta < 0 {
                     ("back", -delta)
                 } else {
@@ -685,6 +702,9 @@ mod tests {
         assert_eq!(step(0, Location::Finale(0), -1), Some(Location::Track(58)));
         assert_eq!(step(0, Location::Finale(1), -6), Some(Location::Track(54)));
         assert_eq!(step(0, Location::Endzone, -1), None);
+        assert_eq!(arrow(0, Location::Track(1), Location::Track(55)), BACK_ICON);
+        assert_eq!(arrow(0, Location::Track(59), Location::Track(3)), MOVE_ICON);
+        assert_eq!(arrow(0, Location::Finale(1), Location::Track(54)), BACK_ICON);
         // A car pushed back behind its own start is now close to its entrance.
         assert_eq!(step(0, Location::Track(53), 7), Some(Location::Finale(1)));
         // ...but tile 59 is past Red's entrance, so it has to lap the board.

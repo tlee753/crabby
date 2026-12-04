@@ -6,7 +6,7 @@ mod game;
 
 use arrow::Arrow;
 use board::{BoardCanvas, Highlight};
-use game::{Game, MOVE_ICON, Move, PLAYER_NAMES, PLAYERS};
+use game::{BACK_ICON, Game, MOVE_ICON, Move, PLAYER_NAMES, PLAYERS};
 use iced::font::Family;
 use iced::widget::{
     Canvas, Column, button, column, container, mouse_area, responsive, row, scrollable, text,
@@ -138,22 +138,30 @@ impl App {
     }
 
     /// A button filled with the player colour.
-    /// Any [`MOVE_ICON`] in `label` is drawn as a vector arrow.
+    /// Any [`MOVE_ICON`] or [`BACK_ICON`] in `label` is drawn as a vector arrow.
     fn player_button(&self, label: String, msg: Message) -> Element<'_, Message> {
         let color = self.accent();
         let mut content = row![].spacing(6).align_y(iced::Alignment::Center);
-        for (i, part) in label.split(MOVE_ICON).enumerate() {
-            if i > 0 {
-                content = content.push(
-                    Canvas::new(Arrow { color: BUTTON_TEXT })
-                        .width(Length::Fixed(TEXT_SIZE * 1.3))
-                        .height(Length::Fixed(TEXT_SIZE)),
-                );
-            }
-            let part = part.trim();
+        let mut rest = label.as_str();
+        loop {
+            let next = [(MOVE_ICON, false), (BACK_ICON, true)]
+                .into_iter()
+                .filter_map(|(icon, backward)| rest.find(icon).map(|i| (i, icon, backward)))
+                .min_by_key(|&(i, ..)| i);
+            let part = next.map_or(rest, |(i, ..)| &rest[..i]).trim();
             if !part.is_empty() {
                 content = content.push(text(part.to_string()));
             }
+            let Some((i, icon, backward)) = next else { break };
+            content = content.push(
+                Canvas::new(Arrow {
+                    color: BUTTON_TEXT,
+                    backward,
+                })
+                .width(Length::Fixed(TEXT_SIZE * 1.3))
+                .height(Length::Fixed(TEXT_SIZE)),
+            );
+            rest = &rest[i + icon.len()..];
         }
         button(content.wrap())
             .on_press(msg)
