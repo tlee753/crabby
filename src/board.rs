@@ -12,10 +12,10 @@ use iced::{Color, Point, Rectangle, Renderer, Size, Theme};
 const GRID: usize = 16;
 const EDGE: usize = GRID - 1;
 
-const BORDER: Color = Color::from_rgb(60.0 / 255.0, 60.0 / 255.0, 70.0 / 255.0);
-const TILE_NUMBER: Color = Color::from_rgb(0.4, 0.4, 0.4);
+const BORDER: Color = Color::WHITE;
+const TILE_NUMBER: Color = Color::WHITE;
 const SOURCE_RING: Color = Color::WHITE;
-const TURBO: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.3);
+const TURBO: Color = Color::WHITE;
 
 /// Top-left cell of each player's 2x2 pit.
 const PIT_ORIGINS: [(i32, i32); PLAYERS] = [(5, 5), (9, 5), (9, 9), (5, 9)];
@@ -290,7 +290,7 @@ impl<Message> Program<Message> for BoardCanvas {
                 Some(owner) => p.rounded_tile(
                     c,
                     Color {
-                        a: 0.5,
+                        a: 0.7,
                         ..PLAYER_COLORS[owner]
                     },
                     BORDER,
@@ -302,7 +302,7 @@ impl<Message> Program<Message> for BoardCanvas {
 
         for (owner, color) in PLAYER_COLORS.iter().enumerate() {
             let cells: Vec<Cell> = slick_tiles(owner).map(|t| track_cell(t as usize)).collect();
-            p.strip(&cells, Color { a: 0.3, ..*color });
+            p.strip(&cells, Color { a: 0.45, ..*color });
         }
         for &turbo in &TURBOS {
             p.chevron(track_cell(turbo as usize), track_dir(turbo as usize), TURBO);
@@ -312,7 +312,8 @@ impl<Message> Program<Message> for BoardCanvas {
             let c = track_cell(tile);
             match self.board.track[tile] {
                 Some(car) => p.car(c, PLAYER_COLORS[car as usize]),
-                None if !START_TILES.contains(&(tile as u8)) => {
+                // Start and turbo tiles carry a marking instead of a number.
+                None if !START_TILES.contains(&(tile as u8)) && !TURBOS.contains(&(tile as u8)) => {
                     p.label(c, tile.to_string(), TILE_NUMBER, 0.38)
                 }
                 None => {}
@@ -320,7 +321,7 @@ impl<Message> Program<Message> for BoardCanvas {
         }
 
         for (player, &color) in PLAYER_COLORS.iter().enumerate() {
-            let faded = Color { a: 0.25, ..color };
+            let faded = Color { a: 0.4, ..color };
 
             for (i, &corner) in BLOCK_CORNERS.iter().enumerate() {
                 let c = pit_cell(player, i);
@@ -336,7 +337,7 @@ impl<Message> Program<Message> for BoardCanvas {
                 if self.board.finale[player][i] {
                     p.car(c, color);
                 } else {
-                    p.label(c, i.to_string(), Color { a: 0.6, ..color }, 0.42);
+                    p.label(c, i.to_string(), Color { a: 0.8, ..color }, 0.42);
                 }
             }
 

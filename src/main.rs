@@ -152,7 +152,9 @@ impl App {
             if !part.is_empty() {
                 content = content.push(text(part.to_string()));
             }
-            let Some((i, icon, backward)) = next else { break };
+            let Some((i, icon, backward)) = next else {
+                break;
+            };
             content = content.push(
                 Canvas::new(Arrow {
                     color: BUTTON_TEXT,

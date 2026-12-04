@@ -340,7 +340,11 @@ impl Game {
         };
         match *m {
             Move::Step { from, to } => {
-                format!("{from} {} {to}{}", arrow(p, from, to), self.landing_note(to))
+                format!(
+                    "{from} {} {to}{}",
+                    arrow(p, from, to),
+                    self.landing_note(to)
+                )
             }
             Move::Swap { mine, theirs } => format!(
                 "Swap Tile {mine} with {} at Tile {theirs}{}",
@@ -704,7 +708,10 @@ mod tests {
         assert_eq!(step(0, Location::Endzone, -1), None);
         assert_eq!(arrow(0, Location::Track(1), Location::Track(55)), BACK_ICON);
         assert_eq!(arrow(0, Location::Track(59), Location::Track(3)), MOVE_ICON);
-        assert_eq!(arrow(0, Location::Finale(1), Location::Track(54)), BACK_ICON);
+        assert_eq!(
+            arrow(0, Location::Finale(1), Location::Track(54)),
+            BACK_ICON
+        );
         // A car pushed back behind its own start is now close to its entrance.
         assert_eq!(step(0, Location::Track(53), 7), Some(Location::Finale(1)));
         // ...but tile 59 is past Red's entrance, so it has to lap the board.
